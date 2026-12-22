@@ -2,13 +2,17 @@
 // Conservative syntax for Tizen 5.5. Do not log URLs, user input or raw errors.
 (function () {
   'use strict';
-  var version = '0.1.1';
+  var version = '0.1.2';
   var demo = (location.protocol === 'file:' || location.hostname === '127.0.0.1') && /\/demo\.html$/i.test(location.pathname);
   if (window !== window.top || (!demo && location.origin !== 'https://web.cgx.tv')) return;
   if (window.__cgxCheck) return;
   var start = Date.now(), events = [], issues = [], formats = {}, players = {};
-  var lastMedia = null, hud, box, badge, note = '', mode = 0, expanded = false;
-  var modeNames = ['CGX', 'Меню', 'Видео'], flashTimer, focusNode, focusStyle;
+  var lastMedia = null, hud, box, badge, note = '', expanded = false;
+  var CURSOR = 1, MENU = 2, VIDEO = 3;
+  var mode = (window.tizen || /Tizen|Smart[- ]?TV/i.test(navigator.userAgent)) ? CURSOR : 0;
+  var modeNames = ['CGX', 'Курсор', 'Меню', 'Видео'], flashTimer, focusNode, focusStyle;
+  var cursor, x = innerWidth / 2, y = innerHeight / 2, hover, lastMove = start;
+  var direction = 0, heldSince, lastPress, lastFrame, frame;
   var docPhase = document.readyState;
   function stamp() { return Math.floor((Date.now() - start) / 1000) + 's '; }
   function add(list, text, limit) {
@@ -129,14 +133,113 @@
       hud.appendChild(badge); hud.appendChild(box);
     }
     if (root !== hud.parentNode) root.appendChild(hud);
+    if (mode === CURSOR) {
+      if (!cursor) {
+        cursor = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        cursor.id = 'cgx-check-cursor';
+        cursor.setAttribute('viewBox', '0 0 30 38');
+        cursor.style.cssText = 'position:fixed;top:0;left:0;width:2.4vw;height:3.04vw;min-width:24px;min-height:30px;pointer-events:none;z-index:2147483647;transform-origin:0 0;fill:white;filter:drop-shadow(1px 2px 2px #0008)';
+        var arrow = document.createElementNS(cursor.namespaceURI, 'path');
+        arrow.setAttribute('d', 'M2 2L27 21H16L22 33L15 36L9 23L2 30Z');
+        arrow.setAttribute('stroke', '#071824');
+        arrow.setAttribute('stroke-width', '2.5');
+        arrow.setAttribute('stroke-linejoin', 'round');
+        cursor.appendChild(arrow);
+      }
+      if (root !== cursor.parentNode) root.appendChild(cursor);
+      positionCursor();
+    } else if (cursor) cursor.style.display = 'none';
     badge.textContent = note || ('CGX ' + version + ' · ' + modeNames[mode] + (expanded ? '  |  D закрыть' : '  ·  D'));
     box.style.display = expanded ? 'block' : 'none';
     if (expanded) box.textContent = report();
     hud.style.opacity = expanded || note || mode ? '1' : '0.62';
+    if (mode === CURSOR && lastMove !== start && !expanded && !note) hud.style.opacity = '0';
   }
   function flash(message) {
     note = message; paint(); clearTimeout(flashTimer);
     flashTimer = setTimeout(function () { note = ''; paint(); }, 2800);
+  }
+  function positionCursor() {
+    x = Math.max(0, Math.min(innerWidth - 1, x));
+    y = Math.max(0, Math.min(innerHeight - 1, y));
+    var sx = x > innerWidth * 0.96 ? -1 : 1, sy = y > innerHeight * 0.93 ? -1 : 1;
+    cursor.style.display = 'block';
+    cursor.style.transform = 'translate3d(' + Math.round(x) + 'px,' + Math.round(y) + 'px,0) scale(' + sx + ',' + sy + ')';
+  }
+  function pointTarget() {
+    var el = document.elementFromPoint(Math.round(x), Math.round(y));
+    while (el && el.shadowRoot && el.shadowRoot.elementFromPoint) {
+      var child = el.shadowRoot.elementFromPoint(Math.round(x), Math.round(y));
+      if (!child || child === el) break;
+      el = child;
+    }
+    return el;
+  }
+  function mouse(el, type, related) {
+    return el.dispatchEvent(new MouseEvent(type, {
+      bubbles:true, cancelable:true, composed:true, view:window, relatedTarget:related || null,
+      clientX:Math.round(x), clientY:Math.round(y), buttons:type === 'mousedown' ? 1 : 0,
+      detail:type === 'click' ? 1 : 0
+    }));
+  }
+  function moveCursor(step) {
+    var dy = direction === 38 ? -step : direction === 40 ? step : 0;
+    x += direction === 37 ? -step : direction === 39 ? step : 0;
+    y += dy;
+    var scroll = y < 0 || y >= innerHeight;
+    lastMove = Date.now();
+    positionCursor();
+    if (!expanded && !note) hud.style.opacity = '0';
+    var el = pointTarget();
+    if (scroll) {
+      // Scroll the container under the tip first, then the page.
+      var parent = el;
+      while (parent && parent !== document.scrollingElement) {
+        if (parent.scrollHeight > parent.clientHeight && /(auto|scroll)/.test(getComputedStyle(parent).overflowY) &&
+            (dy < 0 ? parent.scrollTop > 0 : parent.scrollTop + parent.clientHeight < parent.scrollHeight)) break;
+        parent = parent.parentElement;
+      }
+      if (parent && parent !== document.scrollingElement) parent.scrollTop += dy;
+      else window.scrollBy(0, dy);
+      el = pointTarget();
+    }
+    if (hover !== el) {
+      if (hover) mouse(hover, 'mouseout', el);
+      if (el) mouse(el, 'mouseover', hover);
+      hover = el;
+    }
+    if (el) mouse(el, 'mousemove');
+  }
+  function stopMoving() {
+    if (direction) cancelAnimationFrame(frame);
+    direction = 0;
+  }
+  function glide() {
+    var now = Date.now(), held = now - heldSince;
+    // Bound movement if the TV loses keyup when opening a system panel.
+    if (now - lastPress > 2000) { stopMoving(); return; }
+    if (held > 180) {
+      var speed = Math.min(0.65, 0.14 + (held - 180) / 1100);
+      moveCursor(innerWidth * speed * Math.min(50, now - lastFrame) / 1000);
+    }
+    lastFrame = now;
+    if (direction) frame = requestAnimationFrame(glide);
+  }
+  function clickCursor() {
+    stopMoving();
+    lastMove = Date.now();
+    if (cursor.style.display === 'none') { positionCursor(); return; }
+    var el = pointTarget();
+    if (!el || el.closest(':disabled,[aria-disabled="true"]')) return;
+    if (el.tagName === 'IFRAME') { flash('Курсор недоступен внутри iframe'); return; }
+    cursor.style.fill = '#00e2ab';
+    setTimeout(function () { cursor.style.fill = 'white'; }, 180);
+    if (mouse(el, 'mousedown')) {
+      var target = el.closest('input,textarea,select,button,a[href],[contenteditable],[tabindex]');
+      if (target) target.focus();
+    }
+    mouse(el, 'mouseup');
+    if (el.isConnected) mouse(el, 'click');
   }
   function clearFocus() {
     if (focusNode && focusStyle) {
@@ -180,30 +283,67 @@
     if (expanded && window.console) console.log(report());
   }
   window.addEventListener('keydown', function (e) {
-    var k = e.keyCode, t = e.target;
+    var k = e.keyCode, t = e.composedPath ? e.composedPath()[0] : e.target;
+    if (mode === CURSOR && !cursor) return;
+    var editing = t && (t.isContentEditable || /^(SELECT|TEXTAREA)$/.test(t.tagName) ||
+      (t.tagName === 'INPUT' && !/^(button|submit|reset|radio|checkbox|image)$/.test(t.type)));
+    if (editing && mode === CURSOR && (k === 65376 || k === 65385 || k === 27 || k === 10009)) {
+      // Tizen IME Done/Cancel can leave the field focused after closing the keyboard.
+      t.blur();
+      if (k === 27 || k === 10009) { e.preventDefault(); e.stopImmediatePropagation(); }
+      return;
+    }
     if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
-    var editing = t && (t.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName));
-    if (editing && k !== 405 && k !== 406 && !(mode === 1 && (k === 38 || k === 40))) return;
+    if (editing && k !== 405 && k !== 406 && !(mode === MENU && (k === 38 || k === 40))) return;
     var action = null;
     if (k === 406 || k === 68) action = toggle;
     else if (k === 405 || k === 78) action = function () {
-      clearFocus(); mode = (mode + 1) % 3;
-      flash(['CGX · обычный режим','Меню · ↑ ↓ выбор, OK нажать','Видео · OK пауза, ← → 10 c'][mode]);
+      stopMoving(); clearFocus();
+      if (hover) { mouse(hover, 'mouseout'); hover = null; }
+      mode = (mode + 1) % modeNames.length;
+      lastMove = Date.now();
+      flash(['CGX · обычный режим','Курсор · стрелки, OK нажать','Меню · ↑ ↓ выбор, OK нажать','Видео · OK пауза, ← → 10 c'][mode]);
     };
-    else if (mode === 1 && k >= 37 && k <= 40) action = function () { cycleFocus(k === 37 || k === 38); };
-    else if (mode === 1 && k === 13 && focusNode && focusNode === document.activeElement &&
+    else if (mode === CURSOR && k >= 37 && k <= 40) action = function () {
+      lastPress = Date.now();
+      if (direction === k) return;
+      stopMoving();
+      direction = k;
+      heldSince = lastFrame = lastPress;
+      moveCursor(Math.max(6, innerWidth / 140));
+      if (direction) frame = requestAnimationFrame(glide);
+    };
+    else if (mode === CURSOR && k === 13) action = clickCursor;
+    else if (mode === MENU && k >= 37 && k <= 40) action = function () { cycleFocus(k === 37 || k === 38); };
+    else if (mode === MENU && k === 13 && focusNode && focusNode === document.activeElement &&
              !editing && focusNode.isConnected && area(focusNode)) action = function () {
       var el = focusNode; clearFocus(); el.click();
     };
-    else if (mode === 2 && [13,37,39,10252,179].indexOf(k) !== -1) action = function () { control(k); };
+    else if (mode === VIDEO && [13,37,39,10252,179].indexOf(k) !== -1) action = function () { control(k); };
     if (action) {
       e.preventDefault(); e.stopImmediatePropagation();
       if (!e.repeat || (k >= 37 && k <= 40)) action();
     }
   }, true);
+  window.addEventListener('keyup', function (e) {
+    if (direction && e.keyCode === direction) {
+      stopMoving();
+      e.preventDefault(); e.stopImmediatePropagation();
+    }
+  }, true);
+  window.addEventListener('blur', stopMoving);
+  window.addEventListener('resize', paint);
+  document.addEventListener('visibilitychange', stopMoving);
+  document.addEventListener('focusin', stopMoving);
   window.__cgxCheck = {report:report, toggle:toggle};
   document.addEventListener('fullscreenchange', paint);
   document.addEventListener('DOMContentLoaded', paint);
-  setInterval(function () { if (expanded || !hud || !hud.isConnected) paint(); }, 1000);
+  setInterval(function () {
+    if (expanded || !hud || !hud.isConnected || (mode === CURSOR && cursor && !cursor.isConnected)) paint();
+    if (mode === CURSOR && cursor && cursor.style.display !== 'none' && Date.now() - lastMove > 5000) {
+      var v = video(true);
+      if (v && !v.paused) cursor.style.display = 'none';
+    }
+  }, 1000);
   paint();
 }());

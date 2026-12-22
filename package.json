@@ -1,8 +1,8 @@
 {
   "name": "cgx-tv-check",
   "appName": "CGX Check",
-  "version": "0.1.1",
-  "description": "Unofficial local playback diagnostics for web.cgx.tv. Blue: report. Yellow: controls.",
+  "version": "0.1.2",
+  "description": "Unofficial CGX cursor and local playback diagnostics. Arrows: move. OK: click. Yellow: modes. Blue: report.",
   "packageType": "mods",
   "websiteURL": "https://web.cgx.tv/",
   "main": "tv.js",
