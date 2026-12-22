@@ -2,7 +2,7 @@
 // Conservative syntax for Tizen 5.5. Do not log URLs, user input or raw errors.
 (function () {
   'use strict';
-  var version = '0.1.0';
+  var version = '0.1.1';
   var demo = (location.protocol === 'file:' || location.hostname === '127.0.0.1') && /\/demo\.html$/i.test(location.pathname);
   if (window !== window.top || (!demo && location.origin !== 'https://web.cgx.tv')) return;
   if (window.__cgxCheck) return;

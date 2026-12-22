@@ -1,11 +1,11 @@
 {
   "name": "cgx-tv-check",
   "appName": "CGX Check",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Unofficial local playback diagnostics for web.cgx.tv. Blue: report. Yellow: controls.",
   "packageType": "mods",
   "websiteURL": "https://web.cgx.tv/",
   "main": "tv.js",
-  "evaluateScriptOnDocumentStart": true,
+  "evaluateScriptOnDocumentStart": false,
   "keys": ["ColorF3Blue", "ColorF2Yellow", "MediaPlayPause"]
 }
